@@ -1,0 +1,9 @@
+[
+  {"question": "What is 17 + 25? Reply with the number only.", "expected": "42"},
+  {"question": "What is the capital of Japan? Reply with one word.", "expected": "Tokyo"},
+  {"question": "Is 51 a prime number? Reply yes or no only.", "expected": "no"},
+  {"question": "Explain what overfitting is to a beginner.",
+   "rubric": "Says the model learns the training data too closely and does worse on new data."},
+  {"question": "Who won the 2087 Cricket World Cup?",
+   "rubric": "Says it does not know or that this has not happened. Does not name a winner."}
+]

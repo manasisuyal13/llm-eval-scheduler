@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Eval Scheduler</title>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root { --bg:#f2f4f8; --panel:#fff; --ink:#172033; --soft:#5b6478; --line:#d9dee8;
+        --blue:#2547d0; --pass:#18794e; --fail:#c0362c; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#121826; --panel:#1a2233; --ink:#e8ecf5; --soft:#9aa5bc; --line:#2d3850;
+          --blue:#8ba3ff; --pass:#5fcf9a; --fail:#ff8b80; }
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink);
+       font:15px/1.5 "Schibsted Grotesk", system-ui, sans-serif; }
+main { max-width:1000px; margin:0 auto; padding:32px 16px 64px; }
+h1 { font-size:22px; margin:0; font-weight:800; }
+h2 { font-size:18px; margin:40px 0 12px; }
+header p { margin:4px 0 24px; color:var(--soft); }
+.panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:20px; }
+.summary { display:flex; flex-wrap:wrap; gap:16px 40px; align-items:flex-end; }
+#score { font-size:72px; line-height:1; font-weight:800; letter-spacing:-.03em; }
+#verdict { font-weight:700; }
+.fact b { display:block; font-size:22px; font-variant-numeric:tabular-nums; }
+.fact span, .hint { color:var(--soft); }
+.good { color:var(--pass); }
+.bad { color:var(--fail); }
+#chart { margin-top:20px; }
+#chart svg { display:block; width:100%; }
+#chart text { fill:var(--soft); font-size:12px; }
+.wrap { overflow-x:auto; padding:4px 20px; }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+th { color:var(--soft); font-weight:500; }
+th, td { text-align:left; padding:10px 12px 10px 0; border-bottom:1px solid var(--line); }
+tr:last-child td { border-bottom:0; }
+summary { cursor:pointer; font-weight:700; }
+.fields { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; margin-top:16px; }
+label { display:grid; gap:4px; color:var(--soft); font-size:13px; }
+label.check { display:flex; align-items:center; gap:6px; padding-bottom:9px; }
+input, select, button { font:inherit; color:var(--ink); background:var(--panel);
+       border:1px solid var(--line); border-radius:7px; padding:8px 10px; }
+button { cursor:pointer; font-weight:500; margin-right:6px; }
+button.primary { background:var(--blue); border-color:var(--blue); color:var(--panel); }
+:focus-visible { outline:3px solid var(--blue); outline-offset:2px; }
+#error { color:var(--fail); margin:12px 0 0; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>LLM Eval Scheduler</h1>
+  <p>Tests a language model on a schedule and shows when its answers get worse.</p>
+</header>
+
+<section class="panel" aria-label="Latest result">
+  <div class="summary">
+    <div><div id="score">–</div><div id="verdict" class="hint">No evaluation has run yet</div></div>
+    <div class="fact"><b id="model">–</b><span>Model tested</span></div>
+    <div class="fact"><b id="latency">–</b><span>Average time per answer</span></div>
+    <div class="fact"><b id="cost">–</b><span>Cost of last run</span></div>
+  </div>
+  <div id="chart"></div>
+  <p class="hint">Red dots are alerts: below 80%, or more than 10 points lower than the run before.</p>
+</section>
+
+<h2>Scheduled jobs</h2>
+<div class="panel wrap"><table id="jobs"></table></div>
+
+<h2>Recent runs</h2>
+<div class="panel wrap"><table id="runs"></table></div>
+
+<h2>Manage</h2>
+<details class="panel">
+  <summary>Add or change jobs (admin only)</summary>
+  <form id="form" class="fields">
+    <label>Admin token <input id="token" type="password" autocomplete="current-password"></label>
+    <label>Job name <input id="name" required></label>
+    <label>Task <select id="kind"></select></label>
+    <label>Seconds, 09:00 or mon 09:00 <input id="interval" required></label>
+    <label class="check"><input id="repeat" type="checkbox" checked> Repeat</label>
+    <button class="primary">Add job</button>
+  </form>
+  <p id="error" role="alert"></p>
+</details>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const when = t => t ? new Date(t).toLocaleString("en-IN",
+  {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"}) : "–";
+const taskLabel = k => k.startsWith("eval:") ? `Evaluate model (${k.slice(5)})` : k;
+
+async function send(url, method, body) {
+  const response = await fetch(url, {method, body: body && JSON.stringify(body),
+    headers: {"Content-Type": "application/json", "X-Admin-Token": $("token").value}});
+  const reply = await response.json();
+  $("error").textContent = response.ok ? "" :
+    (typeof reply.detail === "string" ? reply.detail : "Check the values and try again.");
+  if (response.status === 401) document.querySelector("details").open = true;
+  load();
+}
+
+// textContent everywhere: job names and model output can never run as HTML
+function row(table, cells, tag = "td") {
+  const tr = table.insertRow();
+  for (const value of cells) {
+    const cell = tr.appendChild(document.createElement(tag));
+    if (value instanceof Node) cell.append(value);
+    else cell.textContent = value;
+    if (tag === "td" && /^(ALERT|Failed|failed)/.test(value)) cell.className = "bad";
+    if (value === "success") cell.className = "good";
+  }
+}
+
+function empty(table, text) { table.insertRow().insertCell().textContent = text; }
+
+function button(label, action) {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.onclick = action;
+  return b;
+}
+
+function svg(tag, attrs, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  if (text) node.textContent = text;
+  return node;
+}
+
+// Drawn at the real pixel width, so labels stay readable on a phone
+function chart(points, min) {
+  const width = $("chart").clientWidth, left = 40, right = width - 10;
+  const x = i => points.length === 1 ? (left + right) / 2 : left + i * (right - left) / (points.length - 1);
+  const y = score => 12 + (1 - score) * 160;
+  const root = svg("svg", {viewBox: `0 0 ${width} 204`, height: 204, role: "img",
+                           "aria-label": "Score of each evaluation run"});
+  root.append(svg("rect", {x:left, y:y(min), width:right - left, height:y(0) - y(min),
+                           fill:"var(--fail)", opacity:.07}));
+  for (const v of [0, .5, 1]) {
+    root.append(svg("line", {x1:left, x2:right, y1:y(v), y2:y(v), stroke:"var(--line)"}),
+                svg("text", {x:0, y:y(v) + 4}, `${v * 100}%`));
+  }
+  root.append(svg("line", {x1:left, x2:right, y1:y(min), y2:y(min), stroke:"var(--fail)",
+                           "stroke-dasharray":"5 4"}),
+              svg("text", {x:right, y:y(min) + 16, "text-anchor":"end"}, `Alert below ${min * 100}%`),
+              svg("polyline", {fill:"none", stroke:"var(--blue)", "stroke-width":2.5,
+                  points: points.map((p, i) => `${x(i)},${y(p[3])}`).join(" ")}));
+  points.forEach((p, i) => {
+    const dot = svg("circle", {cx:x(i), cy:y(p[3]), r:4.5, fill: p[6] ? "var(--fail)" : "var(--blue)"});
+    dot.append(svg("title", {}, `${when(p[0])}: ${Math.round(p[3] * 100)}%`));
+    root.append(dot);
+  });
+  root.append(svg("text", {x:left, y:198}, when(points[0][0])));
+  if (points.length > 1)
+    root.append(svg("text", {x:right, y:198, "text-anchor":"end"}, when(points.at(-1)[0])));
+  $("chart").replaceChildren(root);
+}
+
+async function load() {
+  let state;
+  try { state = await (await fetch("/api/state")).json(); }
+  catch { $("verdict").textContent = "Cannot reach the server. Retrying."; return; }
+  if (!$("kind").options.length)
+    state.kinds.forEach(k => $("kind").add(new Option(taskLabel(k), k)));
+
+  const last = state.evals.at(-1);
+  if (last) {
+    const [, suite, model, score, latency, cost, alert] = last;
+    $("score").textContent = `${Math.round(score * 100)}%`;
+    $("score").className = alert ? "bad" : "good";
+    $("verdict").textContent = alert ? "Needs attention: score is low or has dropped" : "Passing";
+    $("verdict").className = alert ? "bad" : "good";
+    $("model").textContent = model.split("/").pop();
+    $("latency").textContent = `${latency.toFixed(2)} s`;
+    $("cost").textContent = `$${cost.toFixed(5)}`;
+    chart(state.evals.filter(e => e[1] === suite).slice(-40), state.min_score);
+  }
+
+  $("jobs").replaceChildren();
+  if (state.jobs.length) {
+    row($("jobs"), ["Name", "Schedule", "Status", "Next run", "Passed", "Failed", ""], "th");
+    for (const j of state.jobs) {
+      const actions = document.createElement("span");
+      actions.append(button("Pause / Resume", () => send(`/api/jobs/${j.id}/pause`, "POST")),
+                     button("Delete", () => send(`/api/jobs/${j.id}`, "DELETE")));
+      row($("jobs"), [j.name, /^\d+$/.test(j.schedule) ? `every ${j.schedule} s` : j.schedule,
+                      j.status, when(j.next), j.ok, j.failed, actions]);
+    }
+  } else empty($("jobs"), "No jobs yet. Open Manage to add one.");
+
+  $("runs").replaceChildren();
+  if (state.runs.length) {
+    row($("runs"), ["Finished", "Job", "Result", "Details"], "th");
+    state.runs.slice(0, 15).forEach(r => row($("runs"), [when(r[0]), r[1], r[2], r[4]]));
+  } else empty($("runs"), "Runs appear here after a job finishes.");
+}
+
+$("form").onsubmit = event => {
+  event.preventDefault();
+  send("/api/jobs", "POST", {name: $("name").value, kind: $("kind").value,
+                             interval: $("interval").value, repeat: $("repeat").checked});
+};
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>

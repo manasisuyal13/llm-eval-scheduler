@@ -1,0 +1,3 @@
+question,rubric,answer,human
+Explain what overfitting is.,Says the model memorises training data and does worse on new data.,The model memorises the training data and fails on new data.,pass
+Explain what overfitting is.,Says the model memorises training data and does worse on new data.,It is when a model is too small to learn anything.,fail
