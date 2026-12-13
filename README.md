@@ -1,40 +1,42 @@
-# LLM Eval Scheduler
+# ⏰ LLM Eval Scheduler
 
-A job scheduler that tests a language model on a schedule. It scores the answers,
-tracks score, response time and cost, and flags a drop in quality.
+Automatically tests an AI model on a schedule and warns you if its answers get worse.
 
-## Features
-- Interval, daily and weekly jobs, with retries and exponential backoff
-- Exact-match scoring, plus an LLM judge for open answers
-- Alert when the score is below 80% or falls by more than 10 points
-- Web dashboard (FastAPI) and a desktop app (Tkinter) for local jobs
-- `check_judge.py` compares the judge with human labels
+🔗 **[Try the live demo](https://llm-eval-scheduler.onrender.com/)** (first load can take a minute)
 
-## Run the web dashboard (Windows PowerShell)
-    pip install -r requirements.txt
-    $env:LLM_API_KEY="your-groq-key"
-    $env:ADMIN_TOKEN="a-long-password"
-    uvicorn web:app
+## ⚙️ How it works
+1. Sends a set of test questions to the model
+2. Checks each answer, by exact match or with a second AI model as judge
+3. Saves the score, response time and cost
+4. Shows an alert if the score is below 80% or drops by more than 10 points
 
-Open http://127.0.0.1:8000
+## 📊 First result
+| Model | Test questions | Score | Time per answer | Estimated cost |
+|---|---|---|---|---|
+| gpt-oss-20b | 5 | 100% | 0.54 s | $0.00094 |
 
-## Run the desktop app
-    python main.py
+## 🛠️ Built with
+Python, FastAPI, SQLite, Groq API, Tkinter, pytest
 
-## Tests
-    pip install pytest
-    pytest
+## 🚀 Run it on your computer
+You need Python and a free [Groq API key](https://console.groq.com/keys). In Windows PowerShell:
 
-## Check the judge
-Put real answers and your own pass/fail labels in `evals/labels.csv`, then set
-`LLM_API_KEY` and run `python check_judge.py`.
+```powershell
+pip install -r requirements.txt
+$env:LLM_API_KEY="your-groq-key"
+$env:ADMIN_TOKEN="choose-a-password"
+python -m uvicorn web:app
+```
 
-## Put it online (Render)
-1. Push this folder to GitHub.
-2. In Render choose New, then Blueprint, and pick the repository.
-3. Enter `LLM_API_KEY` and `ADMIN_TOKEN` when asked.
+Open http://127.0.0.1:8000 and add a job using your password.
 
-On the free plan the app sleeps after 15 minutes without visitors and loses its history.
+## ✅ Run the tests
+```powershell
+pip install pytest
+python -m pytest
+```
 
-## Results
-Add your own: number of test cases, model score, judge agreement and kappa.
+## 📝 Good to know
+- A desktop version for local jobs runs with `python main.py`
+- `check_judge.py` compares the AI judge with your own labels in `evals/labels.csv`
+- The live demo uses a free server, so its history resets after it sleeps
